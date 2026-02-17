@@ -5,9 +5,9 @@ using Totem.Runtime.Hosting;
 namespace Totem.Timeline.Mvc.Hosting
 {
   /// <summary>
-  /// Configures JSON serialization via <see cref="MvcJsonOptions"/> 
+  /// Configures JSON serialization for MVC to use the Totem JSON format options
   /// </summary>
-  public class WebRuntimeOptionsSetup : IPostConfigureOptions<MvcJsonOptions>
+  public class WebRuntimeOptionsSetup : IPostConfigureOptions<JsonOptions>
   {
     readonly IOptions<JsonFormatOptions> _jsonFormatOptions;
 
@@ -16,38 +16,21 @@ namespace Totem.Timeline.Mvc.Hosting
       _jsonFormatOptions = jsonFormatOptions;
     }
 
-    public void PostConfigure(string name, MvcJsonOptions options)
+    public void PostConfigure(string name, JsonOptions options)
     {
-      var source = _jsonFormatOptions.Value.SerializerSettings;
-      var target = options.SerializerSettings;
+      var source = _jsonFormatOptions.Value.SerializerOptions;
 
-      target.Context = source.Context;
-      target.Culture = source.Culture;
-      target.ContractResolver = source.ContractResolver;
-      target.ConstructorHandling = source.ConstructorHandling;
-      target.Converters = source.Converters;
-      target.CheckAdditionalContent = source.CheckAdditionalContent;
-      target.DateFormatHandling = source.DateFormatHandling;
-      target.DateFormatString = source.DateFormatString;
-      target.DateParseHandling = source.DateParseHandling;
-      target.DateTimeZoneHandling = source.DateTimeZoneHandling;
-      target.DefaultValueHandling = source.DefaultValueHandling;
-      target.EqualityComparer = source.EqualityComparer;
-      target.FloatFormatHandling = source.FloatFormatHandling;
-      target.Formatting = source.Formatting;
-      target.FloatParseHandling = source.FloatParseHandling;
-      target.MaxDepth = source.MaxDepth;
-      target.MetadataPropertyHandling = source.MetadataPropertyHandling;
-      target.MissingMemberHandling = source.MissingMemberHandling;
-      target.NullValueHandling = source.NullValueHandling;
-      target.ObjectCreationHandling = source.ObjectCreationHandling;
-      target.PreserveReferencesHandling = source.PreserveReferencesHandling;
-      target.ReferenceLoopHandling = source.ReferenceLoopHandling;
-      target.SerializationBinder = source.SerializationBinder;
-      target.StringEscapeHandling = source.StringEscapeHandling;
-      target.TraceWriter = source.TraceWriter;
-      target.TypeNameHandling = source.TypeNameHandling;
-      target.TypeNameAssemblyFormatHandling = source.TypeNameAssemblyFormatHandling;
+      options.JsonSerializerOptions.WriteIndented = source.WriteIndented;
+      options.JsonSerializerOptions.PropertyNamingPolicy = source.PropertyNamingPolicy;
+      options.JsonSerializerOptions.DictionaryKeyPolicy = source.DictionaryKeyPolicy;
+      options.JsonSerializerOptions.DefaultIgnoreCondition = source.DefaultIgnoreCondition;
+      options.JsonSerializerOptions.TypeInfoResolver = source.TypeInfoResolver;
+
+      options.JsonSerializerOptions.Converters.Clear();
+      foreach(var converter in source.Converters)
+      {
+        options.JsonSerializerOptions.Converters.Add(converter);
+      }
     }
   }
 }
