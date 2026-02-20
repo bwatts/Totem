@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using EventStore.ClientAPI;
-using Newtonsoft.Json.Linq;
+using EventStore.Client;
+using System.Text.Json.Nodes;
 using Totem.Reflection;
 using Totem.Runtime.Json;
 using Totem.Timeline.Runtime;
@@ -17,84 +17,86 @@ namespace Totem.Timeline.EventStore.DbOperations
   {
     readonly EventStoreContext _context;
     readonly ITimelineObserver _observer;
-    readonly CatchUpSubscriptionSettings _settings;
 
     internal SubscribeCommand(
       EventStoreContext context,
-      CatchUpSubscriptionSettings settings,
       ITimelineObserver observer)
     {
       _context = context;
-      _settings = settings;
       _observer = observer;
     }
 
     internal async Task<ResumeInfo> Execute()
     {
-      var result = await _context.Connection.ReadEventAsync(
+      var result = _context.Client.ReadStreamAsync(
+        Direction.Backwards,
         TimelineStreams.Resume,
         StreamPosition.End,
-        resolveLinkTos: false);
+        maxCount: 1);
 
-      switch(result.Status)
+      if(await result.ReadState == ReadState.StreamNotFound)
       {
-        case EventReadStatus.NoStream:
-        case EventReadStatus.NotFound:
-          return ReadInitialResumeInfo();
-        case EventReadStatus.Success:
-          return await ReadResumeInfo(result.Event?.Event.Data);
-        default:
-          throw new Exception($"Unexpected result when reading {TimelineStreams.Resume} to resume: {result.Status}");
+        return ReadInitialResumeInfo();
       }
+
+      var events = new System.Collections.Generic.List<ResolvedEvent>();
+      await foreach(var e in result) events.Add(e);
+
+      if(events.Count == 0)
+      {
+        return ReadInitialResumeInfo();
+      }
+
+      return await ReadResumeInfo(events[0].Event.Data.ToArray());
     }
 
     ResumeInfo ReadInitialResumeInfo() =>
-      new ResumeInfo(new TimelineSubscription(_context, _settings, TimelinePosition.None, _observer));
+      new ResumeInfo(new TimelineSubscription(_context, TimelinePosition.None, _observer));
 
     async Task<ResumeInfo> ReadResumeInfo(byte[] data)
     {
-      var json = _context.Json.ToJObjectUtf8(data);
+      var json = _context.Json.ToJsonNodeUtf8(data);
 
       var checkpoint = ReadCheckpoint(json["checkpoint"]);
-      var routes = ReadResumeFlows(json["routes"].Value<JArray>()).ToMany();
-      var schedule = await ReadResumeSchedule(json["schedule"].Value<JArray>());
+      var routes = ReadResumeFlows(json["routes"].AsArray()).ToMany();
+      var schedule = await ReadResumeSchedule(json["schedule"].AsArray());
 
-      var subscription = new TimelineSubscription(_context, _settings, checkpoint, _observer);
+      var subscription = new TimelineSubscription(_context, checkpoint, _observer);
 
       return new ResumeInfo(checkpoint, routes, schedule, subscription);
     }
 
-    TimelinePosition ReadCheckpoint(JToken json) =>
-      json.Type == JTokenType.Null ? TimelinePosition.None : new TimelinePosition(json.Value<long>());
+    TimelinePosition ReadCheckpoint(JsonNode json) =>
+      json == null ? TimelinePosition.None : new TimelinePosition(json.GetValue<long>());
 
-    IEnumerable<FlowKey> ReadResumeFlows(JArray json)
+    IEnumerable<FlowKey> ReadResumeFlows(JsonArray json)
     {
       foreach(var typeItem in json)
       {
-        if(typeItem is JArray multiInstance)
+        if(typeItem is JsonArray multiInstance)
         {
-          var type = _context.Area.GetFlow(TypeName.From(multiInstance[0].Value<string>()));
+          var type = _context.Area.GetFlow(TypeName.From(multiInstance[0].GetValue<string>()));
 
           foreach(var idItem in multiInstance.Skip(1))
           {
-            yield return FlowKey.From(type, Id.From(idItem.Value<string>()));
+            yield return FlowKey.From(type, Id.From(idItem.GetValue<string>()));
           }
         }
         else
         {
-          yield return FlowKey.From(typeItem.Value<string>(), _context.Area);
+          yield return FlowKey.From(typeItem.GetValue<string>(), _context.Area);
         }
       }
     }
 
-    async Task<Many<TimelinePoint>> ReadResumeSchedule(JArray json)
+    async Task<Many<TimelinePoint>> ReadResumeSchedule(JsonArray json)
     {
       if(json.Count == 0)
       {
         return new Many<TimelinePoint>();
       }
 
-      var schedule = json.Values<long>().ToMany();
+      var schedule = json.Select(node => node.GetValue<long>()).ToMany();
 
       return await new ReadResumeScheduleCommand(_context, schedule).Execute();
     }
